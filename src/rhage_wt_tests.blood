@@ -960,6 +960,8 @@ test "wt-punch body cap (413), close_session decrements active_sessions, send_da
         let got_413 = false
         let opened_conn: Option<(u64, u64)> = .None
         let got_flushed_dg = false
+        let cli_rx_pkts: u64 = 0
+        let seen_headers: u64 = 0
 
         let sim_t = now
         for _ in 0..400u64 {
@@ -994,6 +996,7 @@ test "wt-punch body cap (413), close_session decrements active_sessions, send_da
                 }
             }
             let n = cli_udp.recv_batch(0, mut cli_rx, 16)
+            cli_rx_pkts += n
             for i in 0..n {
                 let .Some(from) = cli_rx.packet_addr(i) else { continue }
                 cli.datagram(0, from, cli_rx.packet_bytes(i), t)
@@ -1002,6 +1005,7 @@ test "wt-punch body cap (413), close_session decrements active_sessions, send_da
             while cli.next_event(t) is .Some(ev) {
                 match ev {
                     .Headers { fields, .. } => {
+                        seen_headers += 1
                         if (h3.find_field(fields, ":status") ?? "") == "413" { got_413 = true }
                     }
                     .Datagram { bytes, .. } => {
@@ -1012,6 +1016,15 @@ test "wt-punch body cap (413), close_session decrements active_sessions, send_da
             }
             if got_413 && got_flushed_dg && opened_conn is .Some(_) { break }
         }
+        let diag: u64 =
+            (if sent_reqs { 1000000u64 } else { 0u64 }) +
+            (if opened_conn is .Some(_) { 100000u64 } else { 0u64 }) +
+            (if got_flushed_dg { 10000u64 } else { 0u64 }) +
+            (if got_413 { 1000u64 } else { 0u64 }) +
+            (std.num.min(srv.stats.http_requests, 9) * 100) +
+            (std.num.min(seen_headers, 9) * 10) +
+            std.num.min(cli_rx_pkts, 9)
+        assert(diag / 1000 == 1111)
         assert(got_413)
         assert(got_flushed_dg)
         let .Some((conn, sess)) = opened_conn else { fail TestFail {} }
