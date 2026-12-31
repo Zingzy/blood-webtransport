@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: v0.0.28
+
+jobs:
+  test:
+    name: Check, lint, and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang ca-certificates curl
+
+      - name: Install Blood ${{ env.BLOOD_VERSION }}
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/${BLOOD_VERSION}/tools/install/install.sh" -o /tmp/install-blood.sh
+          BLOOD_VERSION="${BLOOD_VERSION}" sh /tmp/install-blood.sh
+          rm -f /tmp/install-blood.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Blood version
+        run: blood --version
+
+      - name: Compile C11 UDP shim with -Werror -pedantic
+        run: |
+          clang -std=c11 -Wall -Wextra -Werror -pedantic -c c/udp_batch.c -o /tmp/bwt_check.o
+          rm -f /tmp/bwt_check.o
+
+      - name: Blood type-check
+        run: blood check --all-errors
+
+      - name: Blood lint
+        run: blood lint
+
+      - name: Blood test
+        run: blood test
